@@ -1,5 +1,7 @@
 {
   "repo": "storytold/craft-anything",
   "tag": "v0.6.1",
-  "conflicts": "theirs"
+  "conflicts": "theirs",
+  "runner": "macos-latest",
+  "verify": "cargo test --workspace --no-fail-fast"
 }
