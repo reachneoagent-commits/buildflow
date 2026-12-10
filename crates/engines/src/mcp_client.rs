@@ -1254,14 +1254,15 @@ mod tests {
     /// the clock at each hop.
     #[test]
     fn one_timeout_covers_every_redirect_hop() {
-        // Each hop takes 900 ms: with one 1 s budget the second hop is cut off near 1 s; with a
-        // fresh budget per hop it would finish at 1.8 s.
-        let (url, redirector) = redirect_server("/mcp/".into(), Duration::from_millis(900), 2);
+        // Each hop takes 700 ms: with one 1 s budget the second hop is cut off near 1 s; with a
+        // fresh budget per hop it would finish at 1.4 s. The first hop keeps 300 ms of slack so a
+        // loaded machine still reaches the second hop.
+        let (url, redirector) = redirect_server("/mcp/".into(), Duration::from_millis(700), 2);
         let msg = json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}});
         let started = Instant::now();
         let err = http_to(&url).post(&msg, soon(Duration::from_secs(1)), &|| false).err().unwrap();
         assert_eq!(err.code, ErrorCode::TimedOut, "{err:?}");
-        assert!(started.elapsed() < Duration::from_millis(1500), "took {:?}", started.elapsed());
+        assert!(started.elapsed() < Duration::from_millis(1250), "took {:?}", started.elapsed());
         assert_eq!(redirector.join().unwrap(), 2);
     }
 
