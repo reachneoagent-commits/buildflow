@@ -77,6 +77,10 @@ The crates and binaries keep upstream's `craft-anything` names so their updates 
 Upstream releases often. How we merge their updates and re-apply our branding is in
 [docs/UPSTREAM.md](docs/UPSTREAM.md).
 
+## Status
+
+Buildflow follows Craft Anything releases; the version it is built on is in `rebrand/upstream.json`.
+
 ## Credits
 
 Buildflow is built on [Craft Anything](https://github.com/storytold/craft-anything),
