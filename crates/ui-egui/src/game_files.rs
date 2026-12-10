@@ -537,7 +537,7 @@ mod tests {
         assert!(!app.state.game.looking);
     }
 
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn a_non_text_folder_is_refused_before_a_look_starts() {
         use std::os::unix::ffi::OsStringExt;

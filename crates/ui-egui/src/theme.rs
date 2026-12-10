@@ -714,7 +714,7 @@ mod tests {
         let mut files = 0;
         for entry in std::fs::read_dir(&src).unwrap().flatten() {
             let path = entry.path();
-            if path.extension().is_none_or(|e| e != "rs") || path.file_name().is_some_and(|n| n == "theme.rs") {
+            if path.extension().is_none_or(|e| e != "rs") || path.file_name().is_some_and(|n| n == "theme.rs" || n == "flow_theme.rs") {
                 continue;
             }
             files += 1;

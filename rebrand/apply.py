@@ -337,6 +337,21 @@ def follow_ups() -> None:
     # A test's folder name, made from a path that holds the app's name.
     edit("crates/ai/src/cli_agents/mod.rs", r"-home-someone-Craft-Anything-notes-app", "-home-someone-Buildflow-notes-app", "-home-someone-Buildflow-notes-app")
 
+    # Our colours live in flow_theme.rs, which the "no literal colours outside theme.rs" scan must skip too.
+    edit(
+        "crates/ui-egui/src/theme.rs",
+        r'path\.file_name\(\)\.is_some_and\(\|n\| n == "theme\.rs"\)',
+        'path.file_name().is_some_and(|n| n == "theme.rs" || n == "flow_theme.rs")',
+        'n == "flow_theme.rs"',
+    )
+    # macOS refuses file names that aren't UTF-8, so this test cannot build its folder there.
+    edit(
+        "crates/ui-egui/src/game_files.rs",
+        r"#\[cfg\(unix\)\]\n    #\[test\]\n    fn a_non_text_folder_is_refused",
+        '#[cfg(all(unix, not(target_os = "macos")))]\n    #[test]\n    fn a_non_text_folder_is_refused',
+        'not(target_os = "macos")))]\n    #[test]\n    fn a_non_text_folder_is_refused',
+    )
+
 
 def rustfmt() -> None:
     """A shorter name lets rustfmt join lines; leave the tree formatted the way CI checks it."""
