@@ -37,6 +37,17 @@ pub fn specs() -> Vec<ToolSpec> {
             run: rebuild_status,
         },
         ToolSpec {
+            id: "project_builder_set",
+            title: "Choose what builds a project",
+            summary: "Choose the coding agent that builds a project's later changes, by an enabled AI backend's name; with `default`, the app's own choice builds it again. With no name, says which one is chosen and which one builds now (`builds` is null when no AI can build). Takes effect from the next build, also from the CLI and over MCP.",
+            beginner: "Chooses which AI makes the changes in this project.",
+            toolset: Toolset::Projects,
+            effects: Effects::WRITES_FILESYSTEM,
+            requires: Requires::Nothing,
+            input_schema: schema_of::<BuilderParams>,
+            run: project_builder_set,
+        },
+        ToolSpec {
             id: "rebuild_activity_show",
             title: "Show a build's activity",
             summary: "What a project's builds did, line by line, newest last: each stage, every command and file the builder touched and how it ended, what it said, and what programs printed outside the conversation. Secrets are hidden. Works while a build runs and after. `limit` lines (200 by default, at most 2000), `offset` lines back from the newest.",
@@ -151,7 +162,8 @@ pub struct StartParams {
     pub build_with: Option<String>,
     /// For a new game: the builder may generate pictures and 3D models (paid from the person's
     /// asset provider key, within the project's budget). Default false; change it later with
-    /// project_assets_allow.
+    /// project_assets_allow. Only the person turns it on: from an MCP client or a coding agent it
+    /// is ignored, and the result says so.
     #[serde(default)]
     pub generate_assets: bool,
     /// The coding agent to use (an enabled backend name), kept with a new project for its later
@@ -183,6 +195,17 @@ pub struct CheckParams {
 /// that hangs is stopped and reported by the run before the builder stops waiting for it.
 fn d_wait_minutes() -> u64 {
     self_check::SELF_CHECK_LIMIT.as_secs() / 60 + 5
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BuilderParams {
+    /// The project's folder.
+    pub project: PathBuf,
+    /// An enabled AI backend's name; `default` gives the project back to the app's choice. None
+    /// just reads what applies.
+    #[serde(default)]
+    pub builder: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -309,6 +332,30 @@ fn record_question_usage(ws: &Workspace, answered: &super::question::Answered) {
     }
 }
 
+/// What builds a project's later changes. A name is checked first, so a refused choice leaves
+/// the project's own choice as it was.
+fn project_builder_set(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, ToolError> {
+    let p: BuilderParams = parse_params(params)?;
+    let cfg = crate::AiConfig::from_settings(&ctx.session.settings);
+    let mut ws = open(&p.project)?;
+    if let Some(name) = p.builder.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+        if name.eq_ignore_ascii_case("default") {
+            ws.set_person(|m| m.builder = None)?;
+        } else {
+            let entry = builder_backend(&cfg, Some(name))?;
+            ws.set_person(|m| m.builder = Some(entry.config.name.clone()))?;
+        }
+    }
+    // With no AI able to build, the choice is still read (and `default` still clears it): the
+    // answer says so with `builds: null` instead of failing after the project changed.
+    let builds = builder_backend(&cfg, project_builder(&cfg, &ws)).ok().map(|b| b.config.name);
+    Ok(ToolOutput::Value(json!({
+        "project": ws.root,
+        "builder": ws.manifest.builder,
+        "builds": builds,
+    })))
+}
+
 fn rebuild_questions_list(_ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, ToolError> {
     let p: ProjectParams = parse_params(params)?;
     let questions = questions::load(&open(&p.project)?);
@@ -328,6 +375,7 @@ fn rebuild_start(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, ToolErr
     if let Some(name) = p.backend.as_deref() {
         builder_backend(&cfg, Some(name))?;
     }
+    let mut assets_ignored = false;
     let (ws, message) = match &p.project {
         Some(dir) => {
             if p.build_with.is_some() {
@@ -363,7 +411,11 @@ fn rebuild_start(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, ToolErr
                 (None, Some(d)) => project::Place::In(d),
                 (None, None) => project::Place::Projects,
             };
-            let ws = project::new_project(&ctx.session.settings, target, &p.request, place, p.build_with.as_deref(), p.generate_assets, p.backend.as_deref())?;
+            // Generated assets are paid from the person's keys: an MCP client or a coding agent
+            // can't turn them on for a new project (the person does, in the app or the CLI).
+            let generate_assets = p.generate_assets && !matches!(ctx.caller, craft_anything_engine::Caller::Mcp | craft_anything_engine::Caller::Agent);
+            assets_ignored = p.generate_assets && !generate_assets;
+            let ws = project::new_project(&ctx.session.settings, target, &p.request, place, p.build_with.as_deref(), generate_assets, p.backend.as_deref())?;
             if p.project_folder.is_some() || matches!(place, project::Place::At(..)) {
                 ctx.session.remember_project(&ws.root)?;
             }
@@ -407,6 +459,11 @@ fn rebuild_start(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, ToolErr
     };
     if let Some(notice) = builder_notice {
         out["builder_notice"] = json!(notice);
+    }
+    if assets_ignored {
+        out["generate_assets"] = json!(false);
+        out["generate_assets_note"] =
+            json!("generate_assets was ignored: only the person can turn on generated assets. Ask them to turn it on in the app or with project_assets_allow.");
     }
     Ok(ToolOutput::Value(out))
 }
@@ -547,16 +604,19 @@ mod tests {
             cost_usd: cost,
             cost_is_estimate: estimate,
             builder_notice: None,
+            builder_replacement: None,
         };
+        let response = serde_json::to_value(answered(None, false)).unwrap();
+        assert!(response.get("builder_notice").is_none() && response.get("builder_replacement").is_none());
         record_question_usage(&ws, &answered(Some(0.02), true));
-        let u = ws.usage();
+        let u = ws.usage().known().unwrap();
         assert!((u.cost_usd - 0.02).abs() < 1e-9 && u.api_billed_usd == 0.0 && u.priced, "an agent's estimate: {u:?}");
         record_question_usage(&ws, &answered(Some(0.03), false));
-        let u = ws.usage();
+        let u = ws.usage().known().unwrap();
         assert!((u.cost_usd - 0.05).abs() < 1e-9 && (u.api_billed_usd - 0.03).abs() < 1e-9, "a key's charge: {u:?}");
         record_question_usage(&ws, &answered(None, true));
         record_question_usage(&ws, &answered(Some(0.0), true));
-        assert!((ws.usage().cost_usd - 0.05).abs() < 1e-9, "no cost is no change");
+        assert!((ws.usage().known().unwrap().cost_usd - 0.05).abs() < 1e-9, "no cost is no change");
     }
 
     #[test]
@@ -687,6 +747,51 @@ mod tests {
         let _ = e.call("rebuild_stop", json!({"project": ws.root}), ok());
     }
 
+    /// Generated assets are paid from the person's keys: an MCP client or a coding agent starts a
+    /// new project with them off (and is told), and can't turn them on for an existing one; the
+    /// person still can.
+    #[test]
+    fn only_the_person_starts_a_project_with_generated_assets() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = craft_anything_engine::testing::session();
+        let mut ai = crate::AiConfig::default();
+        ai.upsert(crate::BackendEntry {
+            config: crate::BackendConfig {
+                name: "Local".into(),
+                kind: crate::BackendKind::OpenaiCompatible,
+                model: "qwen3:8b".into(),
+                // Nothing listens there: the run only has to start.
+                base_url: Some("http://127.0.0.1:0/v1".into()),
+                ssh_host: None,
+                enabled: true,
+            },
+            options: Default::default(),
+        });
+        s.settings.ai = ai.to_table().unwrap();
+        s.settings.save_to(&s.config_dir().join("config.toml")).unwrap();
+        let e = Engine::shared(s, specs());
+        let start = |caller, n: usize| {
+            let dir = d.path().join(n.to_string());
+            std::fs::create_dir_all(&dir).unwrap();
+            let p = json!({"request": "A snake game", "target": "-", "projects_dir": dir, "generate_assets": true, "rounds": 0, "backend": "Local"});
+            let out = e.call("rebuild_start", p, CallOptions::new(caller).with_consent(Consent::Granted)).unwrap().to_json();
+            let root = PathBuf::from(out["result"]["project"].as_str().unwrap());
+            let _ = e.call("rebuild_stop", json!({"project": root}), CallOptions::new(Caller::Cli));
+            (out, Workspace::open(&root).unwrap().manifest.generate_assets, root)
+        };
+        for (n, caller) in [Caller::Mcp, Caller::Agent].into_iter().enumerate() {
+            let (out, saved, root) = start(caller, n);
+            assert!(!saved, "{caller:?} can't turn generated assets on");
+            assert!(out["result"]["generate_assets_note"].as_str().is_some_and(|n| n.contains("ignored")), "{out}");
+            let again = json!({"project": root, "request": "add enemies", "generate_assets": true});
+            assert!(e.call("rebuild_start", again, CallOptions::new(caller).with_consent(Consent::Granted)).is_err(), "nor on a follow-up");
+            assert!(!Workspace::open(&root).unwrap().manifest.generate_assets);
+        }
+        let (out, saved, _) = start(Caller::Cli, 2);
+        assert!(saved, "the person's choice is kept: {out}");
+        assert!(out["result"].get("generate_assets_note").is_none());
+    }
+
     #[test]
     fn a_disabled_or_unknown_backend_is_refused_before_the_tool_makes_a_project() {
         let d = tempfile::tempdir().unwrap();
@@ -700,6 +805,78 @@ mod tests {
             assert!(err.message.contains(expected), "{backend}: {err:?}");
             assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0, "{backend}: a refused start must not make a project");
         }
+    }
+
+    /// A project's builder is chosen by name, a name it can't use is refused before anything is
+    /// saved, and `default` gives it back to the app's own choice.
+    #[test]
+    fn a_project_keeps_the_builder_it_is_given() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = craft_anything_engine::testing::session();
+        s.settings.ai = toml::from_str(
+            "[[backends]]\nname = \"Claude\"\nkind = \"anthropic\"\nmodel = \"claude-test\"\n\
+             [[backends]]\nname = \"Off\"\nkind = \"anthropic\"\nmodel = \"claude-test\"\nenabled = false\n",
+        )
+        .unwrap();
+        let e = Engine::shared(s, specs());
+        let ws = Workspace::create(d.path(), "Notes", "A notes app", TargetRef::None).unwrap();
+        let call = |p: Value| e.call("project_builder_set", p, CallOptions::new(Caller::Cli)).map(|o| o.to_json()["result"].clone());
+
+        // Nothing chosen yet: the app's own choice builds.
+        let read = call(json!({"project": ws.root})).unwrap();
+        assert_eq!((read["builder"].as_str(), read["builds"].as_str()), (None, Some("Claude")));
+
+        // A name that can't build is refused, and the project keeps what it had.
+        for (name, expected) in [("Off", "turned off"), ("No Such AI", "No AI backend named")] {
+            let err = call(json!({"project": ws.root, "builder": name})).unwrap_err();
+            assert!(err.message.contains(expected), "{name}: {err:?}");
+            assert_eq!(Workspace::open(&ws.root).unwrap().manifest.builder, None, "{name}: nothing saved");
+        }
+
+        // A builder it can use is kept in the project.
+        let set = call(json!({"project": ws.root, "builder": "Claude"})).unwrap();
+        assert_eq!((set["builder"].as_str(), set["builds"].as_str()), (Some("Claude"), Some("Claude")));
+        assert_eq!(Workspace::open(&ws.root).unwrap().manifest.builder.as_deref(), Some("Claude"));
+
+        // `default` gives it back to the app's choice.
+        let back = call(json!({"project": ws.root, "builder": "default"})).unwrap();
+        assert_eq!((back["builder"].as_str(), back["builds"].as_str()), (None, Some("Claude")));
+        assert_eq!(Workspace::open(&ws.root).unwrap().manifest.builder, None);
+    }
+
+    /// Clean room is the default mode, and this tool reads and writes only the project's own
+    /// choice, so it runs there: the chosen builder is part of the project, not the target.
+    #[test]
+    fn a_builder_is_chosen_in_clean_room() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = craft_anything_engine::testing::session();
+        s.settings.deep_mode = false;
+        assert!(s.clean_room());
+        s.settings.ai = toml::from_str("[[backends]]\nname = \"Claude\"\nkind = \"anthropic\"\nmodel = \"claude-test\"\n").unwrap();
+        let e = Engine::shared(s, specs());
+        let ws = Workspace::create(d.path(), "Notes", "A notes app", TargetRef::None).unwrap();
+        let set = e
+            .call("project_builder_set", json!({"project": ws.root, "builder": "Claude"}), CallOptions::new(Caller::Cli))
+            .map(|o| o.to_json()["result"].clone())
+            .unwrap();
+        assert_eq!(set["builder"], "Claude");
+        assert_eq!(Workspace::open(&ws.root).unwrap().manifest.builder.as_deref(), Some("Claude"));
+    }
+
+    /// With nothing able to build, the tool still reads the choice and still accepts `default`:
+    /// the answer says no AI builds instead of failing after the project changed.
+    #[test]
+    fn a_project_with_no_builder_says_nothing_builds_and_still_resets() {
+        let d = tempfile::tempdir().unwrap();
+        let e = Engine::shared(craft_anything_engine::testing::session(), specs());
+        let mut ws = Workspace::create(d.path(), "Notes", "A notes app", TargetRef::None).unwrap();
+        ws.set_person(|m| m.builder = Some("Gone".into())).unwrap();
+        let call = |p: Value| e.call("project_builder_set", p, CallOptions::new(Caller::Cli)).map(|o| o.to_json()["result"].clone());
+        let read = call(json!({"project": ws.root})).unwrap();
+        assert_eq!((read["builder"].as_str(), read["builds"].is_null()), (Some("Gone"), true), "{read}");
+        let reset = call(json!({"project": ws.root, "builder": "default"})).unwrap();
+        assert_eq!((reset["builder"].is_null(), reset["builds"].is_null()), (true, true), "{reset}");
+        assert_eq!(Workspace::open(&ws.root).unwrap().manifest.builder, None);
     }
 
     /// #1102: a tool holds the session while it runs, so starting a build on an API backend must not
