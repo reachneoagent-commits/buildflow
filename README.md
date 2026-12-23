@@ -50,10 +50,10 @@ Or download an installer yourself:
 
 | Platform | Installer |
 |---|---|
-| Windows x64 | [Installer](https://github.com/reachneoagent-commits/buildflow/releases/download/v0.6.1/buildflow-0.6.1-windows-x64.msi) · [portable zip](https://github.com/reachneoagent-commits/buildflow/releases/download/v0.6.1/buildflow-0.6.1-windows-x64-portable.zip) |
-| Windows ARM64 | [Installer](https://github.com/reachneoagent-commits/buildflow/releases/download/v0.6.1/buildflow-0.6.1-windows-arm64.msi) · [portable zip](https://github.com/reachneoagent-commits/buildflow/releases/download/v0.6.1/buildflow-0.6.1-windows-arm64-portable.zip) |
-| macOS Apple Silicon (M1 or newer) | [DMG](https://github.com/reachneoagent-commits/buildflow/releases/download/v0.6.1/buildflow-0.6.1-macos-universal.dmg) |
-| macOS Intel | [DMG](https://github.com/reachneoagent-commits/buildflow/releases/download/v0.6.1/buildflow-0.6.1-macos-universal.dmg) |
+| Windows x64 | [Installer](https://github.com/reachneoagent-commits/buildflow/releases/download/v0.7.1/buildflow-0.7.1-windows-x64.msi) · [portable zip](https://github.com/reachneoagent-commits/buildflow/releases/download/v0.7.1/buildflow-0.7.1-windows-x64-portable.zip) |
+| Windows ARM64 | [Installer](https://github.com/reachneoagent-commits/buildflow/releases/download/v0.7.1/buildflow-0.7.1-windows-arm64.msi) · [portable zip](https://github.com/reachneoagent-commits/buildflow/releases/download/v0.7.1/buildflow-0.7.1-windows-arm64-portable.zip) |
+| macOS Apple Silicon (M1 or newer) | [DMG](https://github.com/reachneoagent-commits/buildflow/releases/download/v0.7.1/buildflow-0.7.1-macos-universal.dmg) |
+| macOS Intel | [DMG](https://github.com/reachneoagent-commits/buildflow/releases/download/v0.7.1/buildflow-0.7.1-macos-universal.dmg) |
 
 Both Mac links are the same file: one DMG runs on Apple silicon and Intel. Older versions are on the
 [Releases page](https://github.com/reachneoagent-commits/buildflow/releases), and every release has a
